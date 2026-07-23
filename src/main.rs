@@ -1,5 +1,8 @@
+use std::env;
+
 use iroh::{Endpoint, EndpointId, endpoint::presets, protocol::Router};
 use iroh_gossip::{Gossip, TopicId, api::Event};
+use iroh_tickets::{Ticket, endpoint::EndpointTicket};
 use n0_error::{Result, StdResultExt};
 use n0_future::StreamExt;
 
@@ -12,16 +15,29 @@ async fn main() -> Result<()> {
     // build gossip protocol
     let gossip = Gossip::builder().spawn(endpoint.clone());
 
+    use iroh_tickets::endpoint::EndpointTicket;
+    let ticket = EndpointTicket::new(endpoint.addr());
+    println!(
+        "Share this ticket to let others join the gossip topic: {}",
+        ticket.encode_string()
+    );
+
     // setup router
     let router = Router::builder(endpoint)
         .accept(iroh_gossip::ALPN, gossip.clone())
         .spawn();
 
     // gossip swarms are centered around a shared "topic id", which is a 32 byte identifier
-    let topic_id = TopicId::from_bytes([23u8; 32]);
+    // let topic_id = TopicId::from_bytes([23u8; 32]);
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update("VeryMerryTerryBerry!".as_bytes());
+    let topic_id_bytes = hasher.finalize();
+    let topic_id = TopicId::from_bytes(topic_id_bytes.into());
 
     // and you need some bootstrap peers to join the swarm
-    let bootstrap_peers = bootstrap_peers();
+    let args: Vec<String> = env::args().collect();
+    let bootstrap_peers = bootstrap_peers(&args[1..]);
 
     // then, you can subscribe to the topic and join your initial peers
     let (sender, mut receiver) = gossip.subscribe(topic_id, bootstrap_peers).await?.split();
@@ -49,7 +65,11 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
-fn bootstrap_peers() -> Vec<EndpointId> {
+fn bootstrap_peers(given: &[String]) -> Vec<EndpointId> {
     // insert your bootstrap peers here, or get them from your environment
-    vec![]
+    let decodeds: Vec<EndpointId> = given
+        .iter()
+        .map(|ticket| ticket.parse::<EndpointTicket>().unwrap().endpoint_addr().id)
+        .collect();
+    decodeds
 }
